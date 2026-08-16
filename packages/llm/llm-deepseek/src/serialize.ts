@@ -137,8 +137,30 @@ export function serializeMessages(messages: Message[]): WireMessage[] {
       })
     }
   }
+  // Ensure every assistant tool_call has a paired tool result. Interrupted or
+  // failed tool calls may leave a call without its result in the harness
+  // history; the API hard-rejects such sequences ("tool_calls must be
+  // followed by tool messages"). Patch missing pairs with an error marker so
+  // the conversation stays sendable.
+  const toolIds = new Set<string>()
+  for (const m of wire) {
+    if (m.role === 'tool' && m.tool_call_id) toolIds.add(m.tool_call_id)
+  }
+  for (const m of wire) {
+    if (m.role !== 'assistant' || !m.tool_calls) continue
+    for (const tc of m.tool_calls) {
+      if (tc.id && !toolIds.has(tc.id)) {
+        toolIds.add(tc.id)
+        wire.push({
+          role: 'tool',
+          tool_call_id: tc.id,
+          content: '{"error":"[harness] tool call interrupted; auto-paired by serializer"}',
+        })
+      }
+    }
+  }
   return wire
-}
+
 
 /**
  * Build the full wire request. Always streaming (`stream: true`, usage
